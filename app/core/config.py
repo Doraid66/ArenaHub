@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # Booking holds (used by Person 1)
     hold_minutes: int = 10
 
+    # Background payment worker
+    payment_provider_url: str = "http://127.0.0.1:8001"
+    payment_timeout_seconds: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+
     # Passwords for the seeded demo accounts (used by Person 2). Local test values only.
     seed_player_password: str | None = None
     seed_manager_password: str | None = None

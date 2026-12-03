@@ -8,7 +8,7 @@ from fastapi.routing import APIRoute  # Customize method rejection only for this
 from sqlalchemy.orm import Session  # One shared database session per request.
 from starlette.exceptions import HTTPException  # The existing shared handler formats method errors.
 
-from app.bookings.schemas import BookingResponse, HoldRequest  # Published request and response shapes.
+from app.bookings.schemas import BookingResponse, HoldRequest, PaymentAccepted
 from app.core.database import get_db  # Existing dependency closes and rolls back failed requests.
 from app.core.errors import error_responses  # Reuse the shared error envelope in OpenAPI.
 from app.core.principal import Principal, get_current_principal  # Identity comes from the verified bearer token.
@@ -29,7 +29,8 @@ router = APIRouter(tags=["bookings"], route_class=BookingRoute)  # Apply the met
 
 
 @router.post(  # Creating a hold is a state-changing operation that requires a retry key.
-    "/fields/{field_id}/bookings", status_code=201, response_model=BookingResponse,  # Preserve the team's agreed URL and response.
+    "/fields/{field_id}/bookings", status_code=201, response_model=BookingResponse,
+    response_model_exclude_unset=True,
     responses=error_responses(404, 409, 422),  # Shared contract generation also adds authentication and malformed-body errors.
 )  # Finish the route declaration.
 def create_booking(  # A plain def lets FastAPI run synchronous SQL away from its event loop.
@@ -41,13 +42,37 @@ def create_booking(  # A plain def lets FastAPI run synchronous SQL away from it
     return ReservationService(db).create_hold(principal, field_id, body.start, body.end, idempotency_key)  # The service locks, checks, saves, and commits.
 
 
-@router.get("/bookings/{booking_id}", response_model=BookingResponse, responses=error_responses(404))  # A foreign owner's booking is also 404.
+@router.get(
+    "/bookings/{booking_id}", response_model=BookingResponse,
+    response_model_exclude_unset=True, responses=error_responses(404),
+)
 def get_booking(  # Read the booking's effective state, including elapsed holds.
     booking_id: UUID,  # Validated path identifier.
     principal: Principal = Depends(get_current_principal),  # Login is required on reads too.
     db: Session = Depends(get_db),  # Reuse the request session.
 ) -> dict[str, Any]:  # The DTO excludes user IDs and internal persistence details.
     return ReservationService(db).get_booking(principal, booking_id)  # Ownership is checked inside the service.
+
+
+@router.post(
+    "/bookings/{booking_id}/payment", status_code=202, response_model=PaymentAccepted,
+    summary="Queue a mock payment for an active booking hold",
+    description="Retry with the same Idempotency-Key to replay acceptance. Read the booking for the current outcome.",
+    responses={
+        **error_responses(404, 409, 422),
+        202: {"headers": {"Location": {"description": "Booking to poll for the outcome", "schema": {"type": "string"}}}},
+    },
+)
+def start_payment(
+    booking_id: UUID,
+    response: Response,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200, pattern=r"^[\x21-\x7e]+$")],
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    receipt = ReservationService(db).start_payment(principal, booking_id, idempotency_key)
+    response.headers["Location"] = f"/bookings/{booking_id}"
+    return receipt
 
 
 @router.delete("/bookings/{booking_id}", status_code=204, responses=error_responses(404))  # Successful cancellation has no response body.

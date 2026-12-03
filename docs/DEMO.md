@@ -21,6 +21,7 @@ Every founder must be able to explain every step: the instructor may ask anyone 
 | 8 | Cancellation and expiry release the slot | Person 1 | Needs Person 1 |
 | 9 | Persistence after an API restart | Person 3 | Ready (re-check after integration) |
 | 10 | Contract, conformance check, errors, logs | Person 3 | Ready |
+| 11 | Mock payment, retries, and refunds | Payments | Ready |
 
 Update the Status column as each part is merged.
 
@@ -177,6 +178,34 @@ data without duplicating it.
    ```
 
    → the JSON log line for that exact request.
+
+## 11. Mock payment, retries, and refunds
+
+1. Start the stack with `docker compose up --build -d` and open http://localhost:8000.
+2. Sign in as a player, choose a future slot, and click **Place hold**.
+3. Click **Pay (mock)** in the booking row. The Payment column shows **Processing…**
+   while the result is pending and updates automatically when it is ready.
+4. If the payment request loses its connection, click **Pay (mock)** again to reuse
+   the same idempotency key. If a status check fails, click **Refresh** in the row.
+
+Set `MOCK_PAYMENT_MODE` in the Compose `.env` file and run
+`docker compose up -d mock-payment-provider` to apply it. Use a fresh hold for
+each mode. The provider saves each charge outcome before sending its response.
+
+| Mode | What to show |
+| --- | --- |
+| `approve` (default) | The booking becomes `CONFIRMED` and `PAID`. Availability still reports the slot occupied. |
+| `decline` | The booking becomes `CANCELLED` and `DECLINED`. The same slot is available again. |
+| `slow-once` | With the default 3-second delay and 2-second worker timeout, the first call times out. The retry returns the original charge and the booking becomes `CONFIRMED` and `PAID`. |
+| `slow` | With the same defaults, all four charge responses time out. The booking becomes `CANCELLED` and the worker refunds the single recorded charge. |
+
+Watch attempts with `docker compose logs -f payment-worker`. To show an approval
+arriving after expiry, set `HOLD_MINUTES=1`, `MOCK_PAYMENT_MODE=slow`,
+`MOCK_PAYMENT_DELAY_SECONDS=15`, and `PAYMENT_TIMEOUT_SECONDS=20` in `.env`, then
+run `docker compose up -d` to apply the settings. Place a fresh hold and click
+**Pay (mock)** with about 8–12 seconds left. Watch the row change to
+**EXPIRED** and **Refunded**. The slot can be held again as soon as
+the countdown expires. Restore the demo settings afterward.
 
 ## If something goes wrong
 

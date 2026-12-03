@@ -26,8 +26,15 @@ cp .env.example .env          # then edit .env with your own LOCAL values (see c
 docker compose up --build     # add -d to run in the background
 ```
 
-This starts PostgreSQL and the API, applies all migrations, loads demo data, and serves on
-port 8000.
+This starts PostgreSQL, the API, the payment worker, and the mock payment provider.
+The API applies migrations, loads demo data, and serves on port 8000.
+
+For development with automatic updates, run `docker compose up --build --watch`.
+Changes under `app/` sync and restart the API and payment worker.
+Changes under `frontend/` sync directly; refresh the browser to see them.
+Changes under `mock_payment_provider/` sync and restart the mock provider.
+Changes to dependencies, the Dockerfile, migrations, Alembic configuration, or scripts
+rebuild the API image automatically.
 
 - Test front end: http://localhost:8000
 - API docs (Swagger UI): http://localhost:8000/docs
@@ -35,8 +42,8 @@ port 8000.
 - Liveness: http://localhost:8000/health/live
 - Readiness (checks the database): http://localhost:8000/health/ready
 
-Stop with `docker compose down` (data is kept). `docker compose down -v` also deletes the
-database volume for a completely fresh start.
+Stop with `docker compose down` (data is kept). `docker compose down -v` deletes the
+database and mock provider ledger volumes for a completely fresh start.
 
 ## Local development (without the API container)
 
@@ -53,6 +60,10 @@ uvicorn app.main:app --reload --no-access-log    # http://localhost:8000
 
 Settings are read from `.env`. Variables exported in your shell take priority over `.env`.
 Stop the `api` container first if it is running, since both use port 8000.
+
+For mock payments outside Compose, also run `uvicorn mock_payment_provider.main:app --port 8001`
+and `python -m app.payments.worker` in separate terminals after migrating. See
+[the payment demo](docs/DEMO.md#11-mock-payment-retries-and-refunds) for the browser flow and demo modes.
 
 ## Running the tests
 
@@ -128,4 +139,5 @@ Demo accounts are added by `app/auth/seed.py` (`seed_accounts(db)`, Person 2) on
 | Login, tokens, manager authorization, manager blocks | In progress (`app/core/principal.py` is a placeholder that rejects every request) |
 | Booking holds, conflict engine, idempotency, concurrency test | In progress |
 | Published OpenAPI contract + conformance check | Planned |
-| Payments (simulated provider), email confirmation, split payment (v1.1) | Deferred to final phase |
+| Simulated payments | Background charge, retry, and refund flow |
+| Email confirmation and split payment (v1.1) | Deferred to final phase |

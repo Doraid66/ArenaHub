@@ -165,6 +165,12 @@ class IdempotencyConflictError(AppError):
     message = "This Idempotency-Key was already used with a different request"
 
 
+class BookingNotPayableError(AppError):
+    status_code = 409
+    code = "booking_not_payable"
+    message = "Payment requires an active hold without an existing payment"
+
+
 class ServiceUnavailableError(AppError):
     status_code = 503
     code = "service_unavailable"

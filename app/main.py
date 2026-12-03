@@ -23,7 +23,7 @@ setup_logging(settings.log_level)
 
 app = FastAPI(
     title="ArenaHub API",
-    version="0.1.0",
+    version="0.2.0",
     description="Booking service for multi-sport facilities: browse fields, hold time slots, block time.",
 )
 

@@ -8,6 +8,7 @@ from sqlalchemy import delete  # Clear only the reservation feature's test table
 from app.auth.demo_accounts import DEMO_MANAGER_EMAIL, DEMO_PLAYER_1_EMAIL, DEMO_PLAYER_2_EMAIL  # Real seeded demo accounts.
 from app.core.config import get_settings  # Test logins use locally configured seed passwords.
 from app.core.database import SessionLocal  # The root fixture points this at the disposable test database.
+from app.payments.models import Payment, PaymentJob
 from app.reservations.models import IdempotencyRecord, Reservation  # Tables introduced by migration 0003.
 from app.reservations.service import ReservationService  # Test the public use cases directly.
 
@@ -16,6 +17,8 @@ from app.reservations.service import ReservationService  # Test the public use c
 def clean_booking_tables(test_database):  # Depend on the shared fixture so migrations finish first.
     def clear():  # Test database cleanup never touches the development database.
         with SessionLocal() as db:  # No test writers are running during fixture cleanup.
+            db.execute(delete(PaymentJob))
+            db.execute(delete(Payment))
             db.execute(delete(IdempotencyRecord))  # Remove retry receipts.
             db.execute(delete(Reservation))  # Remove booking and block occupancy.
             db.commit()  # Start the next scenario with empty feature tables.

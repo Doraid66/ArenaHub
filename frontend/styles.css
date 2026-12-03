@@ -114,11 +114,12 @@ button.small { padding: .2rem .55rem; font-size: .8rem; }
 .result.error { background: var(--err-bg); border-color: var(--err-border); }
 .result .meta { color: var(--muted); font-size: .8rem; }
 
-table.bookings { width: 100%; border-collapse: collapse; margin-bottom: 1rem; font-size: .9rem; }
+.bookings-scroll { max-width: 100%; overflow-x: auto; margin-bottom: 1rem; }
+table.bookings { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .bookings th, .bookings td { text-align: left; padding: .4rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 .bookings code { font-size: .75rem; word-break: break-all; }
-.bookings td.actions { white-space: nowrap; }
-.bookings td.actions button + button { margin-left: .3rem; }
+.booking-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.booking-actions button { white-space: nowrap; }
 
 .badge {
   display: inline-block;
@@ -128,8 +129,9 @@ table.bookings { width: 100%; border-collapse: collapse; margin-bottom: 1rem; fo
   font-weight: 700;
   letter-spacing: .02em;
 }
-.badge.HELD { background: #fff4d6; color: #8a5a00; }
-.badge.CONFIRMED { background: var(--ok-bg); color: var(--accent-dark); }
+.badge.HELD, .badge.PENDING, .badge.REFUND_PENDING { background: #fff4d6; color: #8a5a00; }
+.badge.CONFIRMED, .badge.PAID, .badge.REFUNDED { background: var(--ok-bg); color: var(--accent-dark); }
+.badge.DECLINED, .badge.FAILED { background: var(--err-bg); color: #b42318; }
 .badge.ACTIVE { background: #e3eefc; color: #1f4f9c; }
 .badge.CANCELLED, .badge.EXPIRED { background: #eceff2; color: #4f5b67; }
 

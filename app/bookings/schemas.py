@@ -7,6 +7,7 @@ from uuid import UUID  # Expose UUIDs rather than sequential counters.
 from pydantic import BaseModel, ConfigDict  # Validate request and response objects.
 
 from app.core.timestamps import UtcTimestamp  # Reuse strict offset-aware parsing.
+from app.payments.models import PaymentStatus
 
 
 class HoldRequest(BaseModel):  # Caller identity is deliberately absent.
@@ -23,3 +24,9 @@ class BookingResponse(BaseModel):  # The exact shape expected by the existing te
     start: datetime  # UTC playing-interval start.
     end: datetime  # UTC playing-interval end.
     hold_expires_at: datetime | None  # A temporary hold has a server-owned deadline.
+    payment_status: PaymentStatus | None = None
+
+
+class PaymentAccepted(BaseModel):
+    booking_id: UUID
+    payment_status: Literal["PENDING"]

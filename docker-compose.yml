@@ -20,10 +20,30 @@ services:
 
   api:
     build: .
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./app
+          target: /app/app
+          initial_sync: true
+        - action: sync
+          path: ./frontend
+          target: /app/frontend
+          initial_sync: true
+        - action: rebuild
+          path: ./requirements.txt
+        - action: rebuild
+          path: ./Dockerfile
+        - action: rebuild
+          path: ./migrations
+        - action: rebuild
+          path: ./alembic.ini
+        - action: rebuild
+          path: ./scripts
     env_file: .env
     environment:
       # Inside Docker the database host is "db" (the service name), not localhost.
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-arenahub}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-arenahub}
+      DATABASE_URL: &compose_database_url postgresql+psycopg://${POSTGRES_USER:-arenahub}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-arenahub}
     depends_on:
       db:
         condition: service_healthy        # wait until PostgreSQL accepts connections
@@ -36,5 +56,49 @@ services:
       retries: 5
       start_period: 15s
 
+  payment-worker:
+    build: .
+    command: ["python", "-m", "app.payments.worker"]
+    env_file: .env
+    environment:
+      DATABASE_URL: *compose_database_url
+      PAYMENT_PROVIDER_URL: http://mock-payment-provider:8001
+      PAYMENT_TIMEOUT_SECONDS: ${PAYMENT_TIMEOUT_SECONDS:-2}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./app
+          target: /app/app
+          initial_sync: true
+        - action: rebuild
+          path: ./requirements.txt
+        - action: rebuild
+          path: ./Dockerfile
+
+  mock-payment-provider:
+    build: .
+    command: ["uvicorn", "mock_payment_provider.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      MOCK_PAYMENT_LEDGER: /var/lib/mock-payments/payments.sqlite3
+      MOCK_PAYMENT_MODE: ${MOCK_PAYMENT_MODE:-approve}
+      MOCK_PAYMENT_DELAY_SECONDS: ${MOCK_PAYMENT_DELAY_SECONDS:-3}
+    volumes:
+      - mock_payments:/var/lib/mock-payments
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./mock_payment_provider
+          target: /app/mock_payment_provider
+          initial_sync: true
+        - action: rebuild
+          path: ./requirements.txt
+        - action: rebuild
+          path: ./Dockerfile
+
 volumes:
   pgdata:
+  mock_payments:

@@ -52,7 +52,7 @@
 
     <!-- 3. Bookings -->
     <section class="card">
-      <h2><span class="step">3</span> Hold the slot (10 minutes)</h2>
+      <h2><span class="step">3</span> Hold and pay</h2>
       <div class="row">
         <button type="button" id="hold-btn">Place hold</button>
       </div>
@@ -61,10 +61,13 @@
       <div id="hold-result" class="result" hidden></div>
 
       <h3>My bookings (this session)</h3>
-      <table class="bookings">
-        <thead><tr><th>Field</th><th>Time</th><th>Status</th><th>Hold expires</th><th>ID</th><th></th></tr></thead>
-        <tbody id="bookings-body"><tr><td colspan="6" class="muted">No bookings yet.</td></tr></tbody>
-      </table>
+      <div class="bookings-scroll">
+        <table class="bookings">
+          <thead><tr><th>Field</th><th>Time</th><th>Status</th><th>Payment</th><th>Hold expires</th><th>ID</th><th>Actions</th></tr></thead>
+          <tbody id="bookings-body"><tr><td colspan="7" class="muted">No bookings yet.</td></tr></tbody>
+        </table>
+      </div>
+      <div id="payment-result" class="result" role="status" hidden></div>
 
       <div class="row">
         <label class="grow">Look up a booking by ID

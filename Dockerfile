@@ -15,11 +15,15 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-# Copy the application code.
-COPY . .
+# Let appuser update source files when Compose Watch syncs changes.
+COPY --chown=1000:1000 . .
+
+# Windows editors can leave CRLF endings in the Linux entrypoint script.
+RUN sed -i 's/\r$//' scripts/start.sh
 
 # Run as a normal user, not root.
-RUN useradd --create-home --uid 1000 appuser
+RUN useradd --create-home --uid 1000 appuser \
+    && install -d -o appuser -g appuser /var/lib/mock-payments
 USER appuser
 
 EXPOSE 8000

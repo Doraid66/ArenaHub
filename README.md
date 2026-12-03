@@ -7,7 +7,7 @@ versus its sub-fields.
 
 SOEN 387 — Web-Based Enterprise Application Design, Concordia University, Fall 2026.
 
-**Founders:** _(add team names)_
+**Founders:** Durid Danhash, Danial Kouba, Mark Antoun
 
 ## Tech stack
 

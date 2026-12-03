@@ -101,6 +101,26 @@ Entry format:
   `\d fields`.
 - **Lesson:** "No differences detected" only covers what the tool compares. Inspect the
   real table when names matter.
+### 2026-11-08 — Timestamps accepted as numbers, and a crash on extreme dates
+- **Tool:** Claude
+- **Prompt:** Add `GET /fields/{field_id}/availability` with `start` and `end` query
+  parameters; times must include a timezone offset and be converted to UTC.
+- **AI output:** Query parameters typed as Python `datetime` values, with a check that a
+  timezone was present.
+- **Problem:** Schemathesis found two cases the code did not handle. Pydantic converts
+  numbers into dates, so `start=0` was accepted as January 1, 1970. A year-1 date with a
+  positive offset made Python raise `OverflowError` during the UTC conversion, which
+  returned a 500. The first fix also declared the parameters with `= Query()`, which
+  silently skipped the new validators, so the bug was still there.
+- **Fix:** Added a shared `UtcTimestamp` type in `app/core/timestamps.py`: it checks the
+  raw text against an ISO 8601 pattern that requires an offset, converts to UTC, and turns
+  an overflow into a normal 422. Declared the parameters with `Annotated[UtcTimestamp,
+  Query(...)]` and added regression tests (`test_out_of_range_time_is_422_not_500` and the
+  invalid-time cases). Booking requests use the same type.
+- **Lesson:** Generated tests find inputs we would not think of. Check what the framework
+  accepts by default, and confirm that a fix is actually applied by re-running the failing
+  case.
+
 ---
 
 ## Person 1 booking implementation (November 11, 2026)

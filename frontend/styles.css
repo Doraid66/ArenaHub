@@ -114,11 +114,12 @@ button.small { padding: .2rem .55rem; font-size: .8rem; } /* Compact button for 
 .result.error { background: var(--err-bg); border-color: var(--err-border); } /* Red error style. */
 .result .meta { color: var(--muted); font-size: .8rem; } /* Small gray detail lines. */
 
-table.bookings { width: 100%; border-collapse: collapse; margin-bottom: 1rem; font-size: .9rem; } /* Full-width bookings table. */
+.bookings-scroll { max-width: 100%; overflow-x: auto; margin-bottom: 1rem; }
+table.bookings { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .bookings th, .bookings td { text-align: left; padding: .4rem; border-bottom: 1px solid var(--border); vertical-align: top; } /* Cell spacing and row lines. */
 .bookings code { font-size: .75rem; word-break: break-all; } /* Let long IDs wrap. */
-.bookings td.actions { white-space: nowrap; } /* Keep the buttons on one line. */
-.bookings td.actions button + button { margin-left: .3rem; } /* Space between neighbouring buttons. */
+.booking-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.booking-actions button { white-space: nowrap; }
 
 .badge { /* Small pill showing a booking status. */
   display: inline-block; /* Allows padding and rounding. */
@@ -128,8 +129,9 @@ table.bookings { width: 100%; border-collapse: collapse; margin-bottom: 1rem; fo
   font-weight: 700; /* Bold text. */
   letter-spacing: .02em; /* Slightly wider letters. */
 } /* Finish .badge. */
-.badge.HELD { background: #fff4d6; color: #8a5a00; } /* Amber: temporary hold. */
-.badge.CONFIRMED { background: var(--ok-bg); color: var(--accent-dark); } /* Green: confirmed. */
+.badge.HELD, .badge.PENDING, .badge.REFUND_PENDING { background: #fff4d6; color: #8a5a00; }
+.badge.CONFIRMED, .badge.PAID, .badge.REFUNDED { background: var(--ok-bg); color: var(--accent-dark); }
+.badge.DECLINED, .badge.FAILED { background: var(--err-bg); color: #b42318; }
 .badge.ACTIVE { background: #e3eefc; color: #1f4f9c; } /* Blue: active block. */
 .badge.CANCELLED, .badge.EXPIRED { background: #eceff2; color: #4f5b67; } /* Gray: no longer holding space. */
 

@@ -25,6 +25,10 @@ class Settings(BaseSettings):  # Every configurable value lives here.
 
     hold_minutes: int = 10  # How long a booking hold lasts (Person 1).
 
+    # Background payment worker
+    payment_provider_url: str = "http://127.0.0.1:8001"
+    payment_timeout_seconds: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+
     seed_player_password: str | None = None  # Password for the demo players; local test value only.
     seed_manager_password: str | None = None  # Password for the demo manager; local test value only.
 

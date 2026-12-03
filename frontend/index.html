@@ -52,7 +52,7 @@
 
     <!-- 3. Bookings -->
     <section class="card"> <!-- Bookings card. -->
-      <h2><span class="step">3</span> Hold the slot (10 minutes)</h2> <!-- Card title with step number. -->
+      <h2><span class="step">3</span> Hold and pay</h2>
       <div class="row"> <!-- Button row. -->
         <button type="button" id="hold-btn">Place hold</button> <!-- Try to hold the slot. -->
       </div> <!-- Finish the button row. -->
@@ -61,10 +61,13 @@
       <div id="hold-result" class="result" hidden></div> <!-- Hold outcome message. -->
 
       <h3>My bookings (this session)</h3> <!-- Table heading. -->
-      <table class="bookings"> <!-- Bookings table. -->
-        <thead><tr><th>Field</th><th>Time</th><th>Status</th><th>Hold expires</th><th>ID</th><th></th></tr></thead> <!-- Column headings. -->
-        <tbody id="bookings-body"><tr><td colspan="6" class="muted">No bookings yet.</td></tr></tbody> <!-- Rows are added by app.js. -->
-      </table> <!-- Finish the table. -->
+      <div class="bookings-scroll">
+        <table class="bookings">
+          <thead><tr><th>Field</th><th>Time</th><th>Status</th><th>Payment</th><th>Hold expires</th><th>ID</th><th>Actions</th></tr></thead>
+          <tbody id="bookings-body"><tr><td colspan="7" class="muted">No bookings yet.</td></tr></tbody>
+        </table>
+      </div>
+      <div id="payment-result" class="result" role="status" hidden></div>
 
       <div class="row"> <!-- Lookup row. -->
         <label class="grow">Look up a booking by ID <!-- Lookup label. -->

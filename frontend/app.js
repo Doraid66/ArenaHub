@@ -8,9 +8,21 @@ const state = { // Everything the page remembers; lost on reload.
   fields: [],            // GET /fields
   bookings: new Map(),   // booking id -> booking, for this session
   pending: {},           // operation -> { fingerprint, key }: Idempotency-Keys awaiting an answer
+  paymentRequests: new Map(),
+  paymentTimers: new Map(),
+  bookingReads: new Map(),
 }; // Finish the state.
 
 const $ = (id) => document.getElementById(id); // Short helper to find an element by its ID.
+const paymentLabels = {
+  PENDING: "Processing…",
+  PAID: "Paid",
+  DECLINED: "Declined",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+  REFUND_PENDING: "Refund pending",
+  REFUNDED: "Refunded",
+};
 
 // ---------- Helpers ----------
 const pad = (n, len = 2) => String(n).padStart(len, "0"); // Left-pad a number with zeros, e.g. 5 -> "05".
@@ -61,18 +73,21 @@ function el(tag, props = {}, ...children) { // Create an element with properties
 // ---------- API ----------
 async function api(method, path, { body, idempotencyKey, auth = true } = {}) { // Call the API and return a simple result object.
   const headers = { Accept: "application/json" }; // We want JSON back.
+  const token = auth ? state.token : null;
   if (body !== undefined) headers["Content-Type"] = "application/json"; // Tell the server we send JSON.
-  if (auth && state.token) headers.Authorization = `Bearer ${state.token}`; // Attach the login token when needed.
+  if (token) headers.Authorization = `Bearer ${token}`;
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey; // Attach the retry key when given.
 
   const started = performance.now(); // Start the timer for the request log.
   let response; // Filled in below.
+  let text;
   try { // The network can fail.
     response = await fetch(path, { // Send the request.
       method, // GET, POST, ...
       headers, // The headers built above.
       body: body === undefined ? undefined : JSON.stringify(body), // Send JSON only when there is a body.
     }); // Finish the fetch.
+    text = await response.text();
   } catch { // The server could not be reached.
     logRequest(method, path, "network error", null, started); // Record the failure in the log.
     return { ok: false, status: 0, networkError: true, requestId: null, // Report a failed result...
@@ -81,13 +96,12 @@ async function api(method, path, { body, idempotencyKey, auth = true } = {}) { /
 
   const requestId = response.headers.get("X-Request-ID"); // The server's correlation ID.
   let data = null; // Parsed JSON, if any.
-  const text = await response.text(); // Read the body as text first.
   if (text) { // There is a body.
     try { data = JSON.parse(text); } catch { data = null; } // Parse it; ignore invalid JSON.
   } // Finish the body check.
   logRequest(method, path, response.status, requestId, started); // Record the request in the log.
 
-  if (response.status === 401 && auth && state.token) { // The token is no longer accepted.
+  if (response.status === 401 && token && state.token === token) {
     setSession(null, null); // Log the user out locally.
     showMessage($("login-result"), "error", "Your session is no longer valid. Please log in again."); // Tell them why.
   } // Finish the 401 handling.
@@ -146,18 +160,24 @@ function logRequest(method, path, status, requestId, started) { // Add a line to
 } // Finish logRequest.
 
 function setSession(token, me) { // Update the page after login or logout.
+  const changed = state.token !== token;
   state.token = token; // Save the token.
   state.me = me; // Save the profile.
   const loggedIn = Boolean(token); // True when we have a token.
   $("session").textContent = loggedIn ? `Logged in as ${me ? me.email : "user"}` : "Not logged in"; // Header status text.
   $("logout-btn").hidden = !loggedIn; // Show "Log out" only when logged in.
   $("reload-fields-btn").disabled = !loggedIn; // Reloading fields needs a login.
-  if (!loggedIn) { // Logging out.
+  if (changed) {
     // Keep the last booking ID handy so the owner-only rule can be tested with another account.
     const last = Array.from(state.bookings.keys()).pop(); // The most recent booking ID.
     if (last) $("lookup-input").value = last; // Put it in the lookup box.
     state.bookings.clear(); // Forget this session's bookings.
     state.pending = {}; // Forget unfinished retry keys.
+    state.paymentRequests.clear();
+    state.bookingReads.clear();
+    for (const timer of state.paymentTimers.values()) clearTimeout(timer);
+    state.paymentTimers.clear();
+    $("payment-result").hidden = true;
     renderBookings(); // Redraw the (now empty) table.
   } // Finish the logout cleanup.
   renderManagerInfo(); // Update the manager hint.
@@ -207,24 +227,37 @@ function renderBookings() { // Redraw the bookings table.
   const body = $("bookings-body"); // The table body.
   body.replaceChildren(); // Empty it.
   if (state.bookings.size === 0) { // No bookings yet.
-    body.append(el("tr", {}, el("td", { colSpan: 6, className: "muted" }, "No bookings yet."))); // Placeholder row.
+    body.append(el("tr", {}, el("td", { colSpan: 7, className: "muted" }, "No bookings yet.")));
     return; // Done.
   } // Finish the empty case.
   for (const b of state.bookings.values()) { // One row per booking.
+    const sendingPayment = state.paymentRequests.has(b.id);
+    let pay = null;
+    if (b.status === "HELD" && !b.payment_status) {
+      pay = el("button", {
+        type: "button", className: "small", disabled: !canPay(b),
+        dataset: { paymentBooking: b.id },
+      }, sendingPayment ? "Submitting…" : "Pay (mock)");
+      pay.addEventListener("click", () => payForBooking(b.id));
+    }
     const refresh = el("button", { type: "button", className: "secondary small" }, "Refresh"); // Refresh button.
-    refresh.addEventListener("click", () => refreshBooking(b.id)); // Reload this booking when clicked.
+    refresh.addEventListener("click", () => refreshBooking(b.id, $(b.payment_status ? "payment-result" : "hold-result")));
     const cancel = el("button", { type: "button", className: "secondary small" }, "Cancel"); // Cancel button.
     cancel.addEventListener("click", () => cancelBooking(b.id)); // Cancel this booking when clicked.
     const canCancel = b.status === "HELD" || b.status === "CONFIRMED"; // Only active bookings can be cancelled.
-    cancel.disabled = !canCancel; // Disable it otherwise.
+    cancel.disabled = !canCancel || sendingPayment;
+    const payment = b.payment_status
+      ? el("span", { className: `badge ${b.payment_status}` }, paymentLabels[b.payment_status] || b.payment_status)
+      : "—";
 
     body.append(el("tr", {}, // The row.
       el("td", {}, fieldName(b.field_id)), // Field name.
       el("td", {}, `${formatLocal(b.start)} – ${formatTime(b.end)}`), // Time range.
       el("td", {}, el("span", { className: `badge ${b.status}` }, b.status)), // Status badge.
+      el("td", {}, payment),
       el("td", { className: "countdown", dataset: { expires: b.hold_expires_at || "", status: b.status } }, ""), // Countdown, filled in below.
       el("td", {}, el("code", {}, b.id)), // Booking ID.
-      el("td", { className: "actions" }, refresh, cancel))); // Action buttons.
+      el("td", {}, el("div", { className: "booking-actions" }, pay, refresh, cancel))));
   } // Finish the rows.
   updateCountdowns(); // Fill the countdown cells now.
 } // Finish renderBookings.
@@ -233,12 +266,40 @@ function updateCountdowns() { // Refresh every "hold expires" cell.
   for (const cell of document.querySelectorAll("td.countdown")) { // Each countdown cell.
     const { expires, status } = cell.dataset; // Its saved deadline and status.
     if (status !== "HELD" || !expires) { cell.textContent = "—"; continue; } // Only temporary holds count down.
-    const left = Math.round((new Date(expires) - Date.now()) / 1000); // Seconds remaining.
+    const left = Math.ceil((Date.parse(expires) - Date.now()) / 1000);
     cell.textContent = left > 0 // Still time left?
       ? `in ${Math.floor(left / 60)}:${pad(left % 60)}` // Show minutes:seconds.
       : "elapsed (press Refresh)"; // Past the deadline.
   } // Finish the cells.
+  for (const pay of document.querySelectorAll("button[data-payment-booking]")) {
+    pay.disabled = !canPay(state.bookings.get(pay.dataset.paymentBooking));
+  }
 } // Finish updateCountdowns.
+
+function canPay(booking) {
+  return booking?.status === "HELD" && !booking.payment_status &&
+    Date.parse(booking.hold_expires_at) > Date.now() && !state.paymentRequests.has(booking.id);
+}
+
+function clearPaymentTimer(id) {
+  clearTimeout(state.paymentTimers.get(id));
+  state.paymentTimers.delete(id);
+}
+
+function rememberBooking(booking) {
+  const previous = state.bookings.get(booking.id);
+  state.bookings.set(booking.id, booking);
+  if (previous?.status !== booking.status || previous?.payment_status !== booking.payment_status ||
+      previous?.hold_expires_at !== booking.hold_expires_at) {
+    renderBookings();
+  }
+  clearPaymentTimer(booking.id);
+  if (booking.payment_status === "PENDING" || booking.payment_status === "REFUND_PENDING") {
+    state.paymentTimers.set(booking.id, setTimeout(() => {
+      refreshBooking(booking.id, $("payment-result"));
+    }, 1500));
+  }
+}
 
 // ---------- Form values ----------
 function selectedSlot(target) { // Read and check the field and time inputs.
@@ -273,6 +334,7 @@ async function login(event) { // Handle the login form.
 
   setSession(result.data.access_token, null); // Save the token first, so the next call is authenticated.
   const me = await api("GET", "/auth/me"); // Load the profile.
+  if (state.token !== result.data.access_token) return;
   setSession(result.data.access_token, me.ok ? me.data : null); // Save the profile too.
   const minutes = Math.round((result.data.expires_in || 0) / 60); // Token lifetime in minutes.
   showMessage(target, "ok", `Logged in. The token expires in ${minutes} minutes.`); // Confirm.
@@ -311,10 +373,12 @@ async function placeHold() { // Try to hold the slot.
   const payload = { start: slot.start, end: slot.end }; // Request body.
   const { key, reused } = idempotencyKeyFor("hold", { fieldId: slot.fieldId, ...payload }); // New key, or the same one for a retry.
 
+  const token = state.token;
   const result = await api("POST", `/fields/${encodeURIComponent(slot.fieldId)}/bookings`, { // Create the hold.
     body: payload, // The interval.
     idempotencyKey: key, // The retry key.
   }); // Finish the request.
+  if (state.token !== token) return;
   settleIdempotency("hold", result); // Forget the key if the outcome is known.
   const keyNote = `Idempotency-Key: ${key}${reused ? " (reused: this was a retry)" : ""}`; // Show which key was used.
 
@@ -325,8 +389,7 @@ async function placeHold() { // Try to hold the slot.
     return showError(target, result, [keyNote, retryNote].filter(Boolean).join("\n")); // Show the error and notes.
   } // Finish the failure case.
   const b = result.data; // The new booking.
-  state.bookings.set(b.id, b); // Remember it.
-  renderBookings(); // Redraw the table.
+  if (!state.bookings.has(b.id)) rememberBooking(b);
   showMessage(target, "ok", // Show success.
     el("strong", {}, `Hold placed: ${b.status}`), // Headline.
     `${fieldName(b.field_id)}: ${formatLocal(b.start)} – ${formatTime(b.end)}`, // Field and time range.
@@ -335,15 +398,54 @@ async function placeHold() { // Try to hold the slot.
     el("div", { className: "meta" }, keyNote)); // Retry key note.
 } // Finish placeHold.
 
-async function refreshBooking(id) { // Reload one booking from the server.
-  const result = await api("GET", `/bookings/${encodeURIComponent(id)}`); // Ask the server.
-  if (!result.ok) return showError($("hold-result"), result, `Booking ${id}`); // Show the error and stop.
-  state.bookings.set(id, result.data); // Save the fresh copy.
+async function payForBooking(id) {
+  if (!canPay(state.bookings.get(id))) return;
+  const target = $("payment-result");
+  const operation = `payment:${id}`;
+  const { key } = idempotencyKeyFor(operation, { id });
+  const request = api("POST", `/bookings/${encodeURIComponent(id)}/payment`, { idempotencyKey: key });
+  state.paymentRequests.set(id, request);
+  target.hidden = true;
   renderBookings(); // Redraw the table.
+
+  const result = await request;
+  if (state.paymentRequests.get(id) !== request) return;
+  state.paymentRequests.delete(id);
+  settleIdempotency(operation, result);
+  if (!result.ok) {
+    renderBookings();
+    const retry = result.networkError || result.status >= 500;
+    showError(target, result, retry ? "Press Pay (mock) again to retry safely." : null);
+    if (result.status === 409) await refreshBooking(id, $("hold-result"));
+    return;
+  }
+
+  const current = state.bookings.get(id);
+  if (!current.payment_status) rememberBooking({ ...current, payment_status: "PENDING" });
+  else renderBookings();
+  await refreshBooking(id, target);
 } // Finish refreshBooking.
 
+async function refreshBooking(id, target = $("hold-result")) {
+  clearPaymentTimer(id);
+  const request = api("GET", `/bookings/${encodeURIComponent(id)}`);
+  state.bookingReads.set(id, request);
+  const result = await request;
+  if (state.bookingReads.get(id) !== request) return;
+  state.bookingReads.delete(id);
+  if (!result.ok) {
+    showError(target, result, `Booking ${id}`);
+    return;
+  }
+  if (target === $("payment-result")) target.hidden = true;
+  rememberBooking(result.data);
+  return result.data;
+}
+
 async function cancelBooking(id) { // Cancel one booking.
+  const token = state.token;
   const result = await api("DELETE", `/bookings/${encodeURIComponent(id)}`); // Ask the server.
+  if (state.token !== token) return;
   if (!result.ok) return showError($("hold-result"), result, `Booking ${id}`); // Show the error and stop.
   showMessage($("hold-result"), "ok", `Booking cancelled (${result.status}). The slot is released.`); // Confirm.
   await refreshBooking(id); // Show its new status.
@@ -354,11 +456,8 @@ async function lookupBooking() { // Find a booking by its ID.
   const id = $("lookup-input").value.trim(); // The pasted ID.
   if (!state.token) return showMessage(target, "error", "Log in first."); // Login is required.
   if (!id) return showMessage(target, "error", "Paste a booking ID."); // An ID is required.
-  const result = await api("GET", `/bookings/${encodeURIComponent(id)}`); // Ask the server.
-  if (!result.ok) return showError(target, result); // Show the error and stop.
-  const b = result.data; // The booking.
-  state.bookings.set(b.id, b); // Remember it.
-  renderBookings(); // Redraw the table.
+  const b = await refreshBooking(id, target);
+  if (!b) return;
   showMessage(target, "ok", el("strong", {}, `Found: ${b.status}`), // Headline with the status.
     `${fieldName(b.field_id)}: ${formatLocal(b.start)} – ${formatTime(b.end)}`); // Field and time range.
 } // Finish lookupBooking.

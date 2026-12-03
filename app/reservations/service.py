@@ -1,5 +1,6 @@
 """One transaction owns the family lock, conflict decision, reservation, and receipt."""
 
+import hashlib
 import logging  # Reuse the application's correlation-aware logging.
 from datetime import datetime, timedelta, timezone  # Calculate hold deadlines using database time.
 from typing import Any  # Both booking and block results are JSON-compatible mappings.
@@ -11,8 +12,10 @@ from sqlalchemy.orm import Session  # Authentication may already have begun this
 from app.catalog.models import Field  # Type the catalog objects without redefining their schema.
 from app.catalog.repository import get_field  # Reuse Person 3's field lookup.
 from app.core.config import get_settings  # HOLD_MINUTES controls the demo's lifetime.
-from app.core.errors import IdempotencyConflictError, NotFoundError, SlotUnavailableError  # Shared domain errors become HTTP responses centrally.
+from app.core.errors import BookingNotPayableError, IdempotencyConflictError, NotFoundError, SlotUnavailableError
 from app.core.principal import Principal, require_facility_manager  # Identity and current manager membership come from Person 2.
+from app.payments.models import PaymentStatus
+from app.payments.repository import PaymentRepository
 from app.reservations.models import IdempotencyRecord, Reservation  # Store occupancy and replay data atomically.
 from app.reservations.repository import ReservationRepository  # Keep SQL in the data-source layer.
 from app.reservations.rules import (  # Reuse the same rules across entry points.
@@ -49,17 +52,57 @@ class ReservationService:  # The catalog and manager facade both depend on this 
         return not self.repository.has_conflict(field, start, end, self.repository.database_now())  # Exactly the same overlap predicate as a write.
 
     def get_booking(self, principal: Principal, booking_id: UUID) -> dict[str, Any]:  # A read never changes an elapsed hold back to HELD.
-        booking = self._owned_booking(principal, booking_id)  # Ownership belongs in the service, not just the route.
-        return self._response(booking, self.repository.database_now())  # GET reports the current effective state.
+        snapshot = self.repository.get_booking_snapshot(booking_id, principal.user_id)
+        if snapshot is None:
+            raise NotFoundError("Booking not found")
+        booking, payment_status = snapshot
+        response = self._response(booking, self.repository.database_now())
+        if payment_status is not None:
+            response["payment_status"] = payment_status
+        return response
+
+    def start_payment(self, principal: Principal, booking_id: UUID, idempotency_key: str) -> dict[str, Any]:
+        operation = "start_payment"
+        fingerprint = hashlib.sha256(booking_id.bytes).hexdigest()
+        try:
+            validate_key(idempotency_key)
+            booking = self._owned_booking(principal, booking_id)
+            self.repository.lock_reservation_family(booking.field_id)
+            response = self._replay(principal.user_id, operation, idempotency_key, fingerprint)
+            if response is None:
+                booking = self._owned_booking(principal, booking_id)
+                now = self.repository.database_now()
+                status = effective_status(booking.status, booking.hold_expires_at, now)
+                payments = PaymentRepository(self.db)
+                if status != "HELD" or payments.get_payment(booking_id) is not None:
+                    raise BookingNotPayableError()
+                payments.add_payment(booking_id, now)
+                response = {"booking_id": str(booking_id), "payment_status": PaymentStatus.PENDING.value}
+                self.db.add(IdempotencyRecord(
+                    user_id=principal.user_id, operation=operation, key=idempotency_key,
+                    request_hash=fingerprint, response_status=202, response_body=response,
+                ))
+            self.db.commit()
+            return response
+        except IntegrityError as error:
+            return self._replay_after_unique_conflict(error, principal.user_id, operation, idempotency_key, fingerprint)
+        except Exception:
+            self.db.rollback()
+            raise
 
     def cancel_booking(self, principal: Principal, booking_id: UUID) -> None:  # Repeating cancellation is naturally idempotent.
         try:  # Any failure must release locks and discard partial writes.
             booking = self._owned_booking(principal, booking_id)  # Hide unknown, foreign-owned, and BLOCK IDs behind 404.
-            field = self._field(booking.field_id)  # Find the stable family row.
-            self.repository.lock_field_family(field.parent_field_id or field.id)  # Cancellation uses the same lock as creation.
+            self.repository.lock_reservation_family(booking.field_id)
             booking = self._owned_booking(principal, booking_id)  # Re-read after waiting so two cancels cannot use stale state.
-            status = effective_status(booking.status, booking.hold_expires_at, self.repository.database_now())  # Expiry still wins over late cancellation.
+            now = self.repository.database_now()
+            status = effective_status(booking.status, booking.hold_expires_at, now)
             booking.status = "EXPIRED" if status == "EXPIRED" else "CANCELLED"  # Repeated calls never revive occupancy.
+            payments = PaymentRepository(self.db)
+            payment = payments.get_payment(booking_id)
+            if payment is not None and payment.status in (PaymentStatus.PENDING, PaymentStatus.PAID):
+                job = payments.lock_charge_job(booking_id)
+                payments.stop_charge(payment, job, now, PaymentStatus.CANCELLED)
             self.db.commit()  # Persist the transition and release the family lock together.
         except Exception:  # Includes domain errors and database failures.
             self.db.rollback()  # Leave the session reusable and release any lock.
@@ -103,22 +146,27 @@ class ReservationService:  # The catalog and manager facade both depend on this 
             self.db.commit()  # One atomic commit; this also releases any family lock.
             return response  # The route handles the HTTP status and response schema.
         except IntegrityError as error:  # Another family may have used the same scoped key concurrently.
-            self.db.rollback()  # Remove this transaction's reservation before reading the winner.
-            if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != "uq_idempotency_records_scoped_key":  # Do not disguise unrelated integrity failures.
-                raise  # A foreign-key or schema problem needs the normal server error handling.
-            try:  # The unique violation means PostgreSQL has finished waiting for the competing receipt.
-                response = self._replay(principal.user_id, operation, key, fingerprint)  # Same payload replays; a different payload raises 409.
-                if response is None:  # A missing winner would violate the retry protocol.
-                    raise error  # Preserve the unexpected database failure.
-                self.db.commit()  # End the fresh receipt-reading transaction.
-                logger.info("Replayed a concurrent reservation request")  # Deliberately omit the request and key.
-                return response  # No orphan reservation survives the earlier rollback.
-            except Exception:  # Also clean up a conflicting-payload retry.
-                self.db.rollback()  # Do not leave a newly opened transaction behind.
-                raise  # Keep the domain error or unexpected failure intact.
+            return self._replay_after_unique_conflict(error, principal.user_id, operation, key, fingerprint)
         except Exception:  # Validation, authorization, missing fields, and capacity failures all land here.
             self.db.rollback()  # Authentication's autobegun transaction is included.
             raise  # Let the shared handler build the response.
+
+    def _replay_after_unique_conflict(
+        self, error: IntegrityError, user_id: UUID, operation: str, key: str, fingerprint: str,
+    ) -> dict[str, Any]:
+        self.db.rollback()
+        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != "uq_idempotency_records_scoped_key":
+            raise error
+        try:
+            response = self._replay(user_id, operation, key, fingerprint)
+            if response is None:
+                raise error
+            self.db.commit()
+            logger.info("Replayed a concurrent reservation request")
+            return response
+        except Exception:
+            self.db.rollback()
+            raise
 
     def _replay(self, user_id: UUID, operation: str, key: str, fingerprint: str) -> dict[str, Any] | None:  # Read completed successes only.
         record = self.repository.get_idempotency_record(user_id, operation, key)  # Unique scope identifies one original request.

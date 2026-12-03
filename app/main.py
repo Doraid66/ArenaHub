@@ -23,7 +23,7 @@ setup_logging(settings.log_level)  # Start JSON logging at the configured level.
 
 app = FastAPI(  # The application object.
     title="ArenaHub API",  # Name shown in the docs.
-    version="0.1.0",  # API version shown in the docs.
+    version="0.2.0",  # API version shown in the docs.
     description="Booking service for multi-sport facilities: browse fields, hold time slots, block time.",  # One-line summary in the docs.
 )  # Finish the app.
 

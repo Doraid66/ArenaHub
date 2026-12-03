@@ -7,6 +7,8 @@ from typing import Any  # A stored JSON response contains several value types.
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, Uuid, func  # SQL column and constraint types.
 from sqlalchemy.orm import Mapped, mapped_column  # SQLAlchemy's typed model declarations.
 
+from app.auth.models import User
+from app.catalog.models import Field
 from app.core.database import Base  # All three teammates use the same metadata.
 
 
@@ -14,8 +16,8 @@ class Reservation(Base):  # Bookings and manager blocks compete in the same tabl
     __tablename__ = "reservations"  # The table created by migration 0003.
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)  # Generated when the row is flushed.
-    field_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("fields.id", ondelete="RESTRICT"))  # The reserved surface must exist.
-    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="RESTRICT"))  # The player or manager who created it.
+    field_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey(Field.id, ondelete="RESTRICT"))  # The reserved surface must exist.
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey(User.id, ondelete="RESTRICT"))  # The player or manager who created it.
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # Inclusive start of the playing interval.
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # Exclusive end allows adjacent reservations.
     kind: Mapped[str] = mapped_column(String(16))  # BOOKING or BLOCK.
@@ -41,7 +43,7 @@ class IdempotencyRecord(Base):  # A durable receipt for one successful create re
     __tablename__ = "idempotency_records"  # Shared by holds and blocks.
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)  # Internal receipt ID.
-    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="RESTRICT"))  # Keys belong to one caller.
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey(User.id, ondelete="RESTRICT"))  # Keys belong to one caller.
     operation: Mapped[str] = mapped_column(String(40))  # Holds and blocks have separate key namespaces.
     key: Mapped[str] = mapped_column(String(200))  # The caller's opaque retry key.
     request_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 of the normalized request.

@@ -148,6 +148,30 @@ retained its useful structure, and completed or revised the unfinished implement
 - **Lesson:** Passing application tests does not verify the deployment entry point. Rehearse
   the actual container startup on the machine used for the demo.
 
+## 2026-12-02 — Mock payment implementation and demo
+
+- **Tool** Codex.
+- **Prompt** Review the payment requirements and existing booking flow, propose an
+  implementation plan, and follow implementation step by step
+- **AI output** Added a `202` payment endpoint, migration `0004`, a PostgreSQL outbox
+  worker, and a separate mock provider. Charge retries reuse the same provider key.
+  Declines release the slot, and approvals that arrive after expiry trigger a refund.
+  Added optional `payment_status` and regenerated the OpenAPI `0.2.0` contract.
+- **Problem** The first manual demo used Swagger, which required a second login and
+  copying booking IDs. A standalone worker check also found that the worker lacked
+  ORM metadata for the reservation's user foreign key. The API test setup had loaded it.
+- **Fix** Added **Pay (mock)** and automatic status updates to the booking list.
+  Linked the reservation foreign keys to their ORM models so a standalone worker
+  can load its dependencies. Wrote [the demo guide](PAYMENT_DEMO.md) with PowerShell
+  commands, worker logs, and a pgAdmin query for the outbox.
+- **Verification** The PostgreSQL suite finished with 182 passed and 2 skipped.
+  A smoke test upgraded from migration `0003` and exercised the worker and provider
+  in separate processes. Chrome checks covered approval, decline, interrupted-response
+  retries, and refund status with simulated API responses. The Compose stack started
+  successfully, and PostgreSQL accepted the demo query.
+- **Lesson** Exercise the worker through its standalone entry point and rehearse the
+  browser demo from hold creation through the final payment status.
+
 ## Proposal phase (September 2026)
 
 - **Wrong deadline:** the assistant said the proposal was due Wednesday; it was Thursday,

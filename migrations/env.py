@@ -21,6 +21,7 @@ MODEL_MODULES = [  # Every module that defines tables.
     "app.catalog.models",       # Person 3: facilities, fields
     "app.auth.models",          # Person 2: users, manager_facilities
     "app.reservations.models",  # Person 1: reservations, idempotency_records
+    "app.payments.models",
 ]  # Finish the module list.
 for module_name in MODEL_MODULES:  # Import each one.
     try:  # The module may not exist on this branch.
